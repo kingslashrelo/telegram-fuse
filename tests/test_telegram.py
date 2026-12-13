@@ -30,6 +30,18 @@ def test_async_runner_runs_coroutines():
         runner.stop()
 
 
+def test_storage_secures_session_file(tmp_path):
+    session = tmp_path / "telegram.session"
+    session.write_text("")
+    session.chmod(0o644)
+    storage = TelegramStorage(SimpleNamespace(channel_id=None, session=session))
+    try:
+        storage._secure_session()
+    finally:
+        storage.runner.stop()
+    assert session.stat().st_mode & 0o777 == 0o600
+
+
 def test_close_awaits_async_disconnect():
     class FakeClient:
         disconnected = False

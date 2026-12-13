@@ -81,9 +81,16 @@ class TelegramStorage:
     def login(self) -> int:
         return self.runner.run(self._login())
 
+    def _secure_session(self) -> None:
+        try:
+            self.config.session.chmod(0o600)
+        except FileNotFoundError:
+            pass
+
     async def _login(self) -> int:
         client = self._client()
         await client.connect()
+        self._secure_session()
         if not await client.is_user_authorized():
             if not self.config.phone:
                 raise TelegramAuthError("A phone number is required for first login")
@@ -103,6 +110,7 @@ class TelegramStorage:
     async def _ensure_channel(self) -> int:
         client = self._client()
         await client.connect()
+        self._secure_session()
         if not await client.is_user_authorized():
             raise TelegramAuthError("Not logged in. Run `telegram-fuse init` first.")
         if self._channel_id is not None:
