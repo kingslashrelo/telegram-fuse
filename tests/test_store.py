@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from telegram_fuse.models import Chunk, Node
@@ -39,4 +40,24 @@ def test_store_delete_and_next_inode(tmp_path: Path):
     assert store.next_inode() == 3
     store.delete_node(2)
     assert store.load_nodes() == []
+    store.close()
+
+
+def test_store_can_be_used_from_worker_threads(tmp_path: Path):
+    store = Store(tmp_path / "metadata.sqlite3")
+    node = Node(
+        inode=2,
+        parent=1,
+        name="worker.txt",
+        is_dir=False,
+        size=4,
+        mtime=1.0,
+        uid="worker",
+        chunks=[Chunk(index=0, message_id=3, size=4, sha256="abcd")],
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        list(executor.map(lambda _: store.save_node(node), range(4)))
+        inode = executor.submit(store.next_inode).result()
+    assert inode == 3
+    assert store.load_nodes() == [node]
     store.close()

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import errno
+import functools
+import inspect
 from typing import Any
 
 import pyfuse3
@@ -8,7 +11,40 @@ import trio
 from .drive import Drive
 
 
-class FuseDrive(pyfuse3.Operations):
+def _to_fuse_error(exc: Exception) -> pyfuse3.FUSEError:
+    if isinstance(exc, FileNotFoundError):
+        return pyfuse3.FUSEError(errno.ENOENT)
+    if isinstance(exc, FileExistsError):
+        return pyfuse3.FUSEError(errno.EEXIST)
+    if isinstance(exc, PermissionError):
+        return pyfuse3.FUSEError(errno.EACCES)
+    if isinstance(exc, OSError) and exc.errno:
+        return pyfuse3.FUSEError(exc.errno)
+    return pyfuse3.FUSEError(errno.EIO)
+
+
+def _guard_errors(fn: Any) -> Any:
+    @functools.wraps(fn)
+    async def wrapper(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await fn(*args, **kwargs)
+        except pyfuse3.FUSEError:
+            raise
+        except Exception as exc:
+            raise _to_fuse_error(exc) from exc
+
+    return wrapper
+
+
+class _GuardedOperations(pyfuse3.Operations):
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for name, value in list(cls.__dict__.items()):
+            if not name.startswith("_") and inspect.iscoroutinefunction(value):
+                setattr(cls, name, _guard_errors(value))
+
+
+class FuseDrive(_GuardedOperations):
     def __init__(self, drive: Drive):
         self.drive = drive
 

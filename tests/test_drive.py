@@ -102,3 +102,58 @@ def test_manifest_import_rebuilds_tree(tmp_path: Path):
     assert file.st_size == 4
     assert drive._path(drive.nodes[file.st_ino]) == "docs/readme.txt"
     drive.close()
+
+
+def test_manifest_import_ignores_older_manifest(tmp_path: Path):
+    drive, _ = make_drive(tmp_path)
+    newer = {
+        "format": "telegram-fuse/v1",
+        "uid": "uid-1",
+        "path": "hello.txt",
+        "size": 4,
+        "mtime": 5.0,
+        "chunks": [{"index": 0, "message_id": 21, "size": 4, "sha256": "new"}],
+        "_manifest_message_id": 20,
+    }
+    older = {
+        "format": "telegram-fuse/v1",
+        "uid": "uid-1",
+        "path": "hello.txt",
+        "size": 4,
+        "mtime": 4.0,
+        "chunks": [{"index": 0, "message_id": 10, "size": 4, "sha256": "old"}],
+        "_manifest_message_id": 5,
+    }
+    assert drive._import_manifest(newer) == 1
+    assert drive._import_manifest(older) == 0
+    node = drive._node(drive.by_uid["uid-1"])
+    assert node.chunks[0].message_id == 21
+    assert node.manifest_message_id == 20
+    drive.close()
+
+
+def test_manifest_import_ignores_older_manifest_at_same_path(tmp_path: Path):
+    drive, _ = make_drive(tmp_path)
+    newer = {
+        "format": "telegram-fuse/v1",
+        "uid": "uid-new",
+        "path": "hello.txt",
+        "size": 4,
+        "mtime": 5.0,
+        "chunks": [{"index": 0, "message_id": 21, "size": 4, "sha256": "new"}],
+        "_manifest_message_id": 20,
+    }
+    older = {
+        "format": "telegram-fuse/v1",
+        "uid": "uid-old",
+        "path": "hello.txt",
+        "size": 4,
+        "mtime": 4.0,
+        "chunks": [{"index": 0, "message_id": 10, "size": 4, "sha256": "old"}],
+        "_manifest_message_id": 5,
+    }
+    assert drive._import_manifest(newer) == 1
+    assert drive._import_manifest(older) == 0
+    node = drive.lookup(pyfuse3.ROOT_INODE, b"hello.txt")
+    assert drive._node(node.st_ino).uid == "uid-new"
+    drive.close()

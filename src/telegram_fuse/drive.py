@@ -396,6 +396,16 @@ class Drive:
         uid = str(payload.get("uid", "")).strip()
         if not path or not uid:
             return 0
+        manifest_id = int(payload.get("_manifest_message_id") or 0)
+        existing_inode = self.by_uid.get(uid)
+        if existing_inode is not None:
+            existing = self._node(existing_inode)
+            if (
+                manifest_id
+                and existing.manifest_message_id
+                and manifest_id <= existing.manifest_message_id
+            ):
+                return 0
         parts = [part for part in path.split("/") if part and part not in (".", "..")]
         if not parts:
             return 0
@@ -418,11 +428,23 @@ class Drive:
             )
             for item in payload.get("chunks", [])
         ]
-        inode = self.by_uid.get(uid)
-        if inode is None:
+        if existing_inode is None:
+            path_inode = self.children.get(parent, {}).get(name)
+            if path_inode is not None:
+                path_node = self._node(path_inode)
+                if (
+                    not path_node.manifest_message_id
+                    or not manifest_id
+                    or manifest_id <= path_node.manifest_message_id
+                ):
+                    return 0
+                self._remove(path_node)
             node = self._new_node(parent, name, is_dir=False)
+            self.by_uid.pop(node.uid, None)
+            node.uid = uid
+            self.by_uid[uid] = node.inode
         else:
-            node = self._node(inode)
+            node = self._node(existing_inode)
             self.children.get(node.parent, {}).pop(node.name, None)
             node.parent = parent
             node.name = name
@@ -430,7 +452,7 @@ class Drive:
         node.size = int(payload.get("size", 0))
         node.mtime = float(payload.get("mtime", time.time()))
         node.chunks = chunks
-        node.manifest_message_id = payload.get("_manifest_message_id")
+        node.manifest_message_id = manifest_id or None
         self._persist(node)
         return 1
 

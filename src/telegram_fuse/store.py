@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 from pathlib import Path
 
 from .models import Chunk, Node
@@ -33,42 +34,49 @@ class Store:
     def __init__(self, path: Path):
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(self.path)
+        self._lock = threading.RLock()
+        self._db = sqlite3.connect(self.path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.executescript(SCHEMA)
         self._db.commit()
 
     def close(self) -> None:
-        self._db.close()
+        with self._lock:
+            self._db.close()
 
     def load_nodes(self) -> list[Node]:
         nodes: dict[int, Node] = {}
-        for row in self._db.execute("SELECT * FROM nodes ORDER BY inode"):
-            nodes[row["inode"]] = Node(
-                inode=row["inode"],
-                parent=row["parent"],
-                name=row["name"],
-                is_dir=bool(row["is_dir"]),
-                size=row["size"],
-                mtime=row["mtime"],
-                uid=row["uid"],
-                manifest_message_id=row["manifest_message_id"],
-            )
-        for row in self._db.execute("SELECT * FROM chunks ORDER BY inode, idx"):
-            node = nodes.get(row["inode"])
-            if node is not None:
-                node.chunks.append(
-                    Chunk(
-                        index=row["idx"],
-                        message_id=row["message_id"],
-                        size=row["size"],
-                        sha256=row["sha256"],
-                    )
+        with self._lock:
+            for row in self._db.execute("SELECT * FROM nodes ORDER BY inode"):
+                nodes[row["inode"]] = Node(
+                    inode=row["inode"],
+                    parent=row["parent"],
+                    name=row["name"],
+                    is_dir=bool(row["is_dir"]),
+                    size=row["size"],
+                    mtime=row["mtime"],
+                    uid=row["uid"],
+                    manifest_message_id=row["manifest_message_id"],
                 )
+            for row in self._db.execute("SELECT * FROM chunks ORDER BY inode, idx"):
+                node = nodes.get(row["inode"])
+                if node is not None:
+                    node.chunks.append(
+                        Chunk(
+                            index=row["idx"],
+                            message_id=row["message_id"],
+                            size=row["size"],
+                            sha256=row["sha256"],
+                        )
+                    )
         return list(nodes.values())
 
     def save_node(self, node: Node) -> None:
+        with self._lock:
+            self._save_node(node)
+
+    def _save_node(self, node: Node) -> None:
         self._db.execute(
             """
             INSERT INTO nodes (inode, parent, name, is_dir, size, mtime, uid, manifest_message_id)
@@ -104,9 +112,13 @@ class Store:
         self._db.commit()
 
     def delete_node(self, inode: int) -> None:
-        self._db.execute("DELETE FROM nodes WHERE inode = ?", (inode,))
-        self._db.commit()
+        with self._lock:
+            self._db.execute("DELETE FROM nodes WHERE inode = ?", (inode,))
+            self._db.commit()
 
     def next_inode(self) -> int:
-        row = self._db.execute("SELECT COALESCE(MAX(inode), 1) + 1 AS value FROM nodes").fetchone()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT COALESCE(MAX(inode), 1) + 1 AS value FROM nodes"
+            ).fetchone()
         return int(row["value"])
