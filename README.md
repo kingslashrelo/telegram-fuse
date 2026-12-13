@@ -60,8 +60,10 @@ uv run telegram-fuse init
 ```
 
 The first login asks for the Telegram code and, if enabled, the 2FA password.
-The session file and config are written with restrictive permissions. `init`
-creates a private channel, or reuses the channel ID already in the config.
+Enter the phone number in international format with the country code, for example
+`+919876543210`. The session file and config are written with restrictive
+permissions. `init` creates a private channel, or reuses the channel ID already
+in the config.
 
 Mount the drive:
 

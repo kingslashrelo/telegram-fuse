@@ -17,7 +17,7 @@ from .config import (
     write_config,
 )
 from .store import Store
-from .telegram import TelegramAuthError, TelegramStorage
+from .telegram import TelegramAuthError, TelegramStorage, normalize_phone
 
 __version__ = "0.1.0"
 
@@ -39,7 +39,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         current = base
     api_id = _prompt("Telegram API ID", str(current.api_id or "") or None)
     api_hash = _prompt("Telegram API hash", current.api_hash or None)
-    phone = _prompt("Phone number", current.phone or None)
+    phone = _prompt("Phone number (international format, e.g. +919876543210)", current.phone or None)
     title = _prompt("Storage channel title", current.channel_title)
     mount = _prompt("Mount point", str(current.mountpoint))
     chunk_mb = _prompt("Chunk size in MB", str(current.chunk_size // (1024 * 1024)))
@@ -48,13 +48,17 @@ def cmd_init(args: argparse.Namespace) -> int:
         parsed_chunk = int(chunk_mb)
         if parsed_id <= 0 or parsed_chunk <= 0 or not api_hash:
             raise ValueError
+        parsed_phone = normalize_phone(phone) if phone else None
     except ValueError:
         print("API ID, API hash and chunk size must be valid", file=sys.stderr)
+        return 1
+    except TelegramAuthError as exc:
+        print(str(exc), file=sys.stderr)
         return 1
     config = Config(
         api_id=parsed_id,
         api_hash=api_hash,
-        phone=phone or None,
+        phone=parsed_phone,
         session=current.session,
         channel_id=current.channel_id,
         channel_title=title,

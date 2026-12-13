@@ -26,6 +26,22 @@ class TelegramAuthError(RuntimeError):
     pass
 
 
+def normalize_phone(value: str) -> str:
+    raw = value.strip()
+    if raw.startswith("00"):
+        raw = "+" + raw[2:]
+    cleaned = "".join(char for char in raw if char not in " -().")
+    if (
+        not cleaned.startswith("+")
+        or cleaned.count("+") != 1
+        or not cleaned[1:].isdigit()
+    ):
+        raise TelegramAuthError(
+            "Phone number must be in international format, e.g. +919876543210"
+        )
+    return cleaned
+
+
 class AsyncRunner:
     def __init__(self) -> None:
         self._loop = asyncio.new_event_loop()
@@ -71,10 +87,11 @@ class TelegramStorage:
         if not await client.is_user_authorized():
             if not self.config.phone:
                 raise TelegramAuthError("A phone number is required for first login")
-            await client.send_code_request(self.config.phone)
+            phone = normalize_phone(self.config.phone)
+            await client.send_code_request(phone)
             code = await asyncio.to_thread(input, "Telegram code: ")
             try:
-                await client.sign_in(self.config.phone, code)
+                await client.sign_in(phone, code)
             except SessionPasswordNeededError:
                 password = await asyncio.to_thread(getpass.getpass, "Telegram 2FA password: ")
                 await client.sign_in(password=password)
@@ -200,9 +217,15 @@ class TelegramStorage:
                 return attribute.file_name
         return None
 
+    async def _disconnect(self) -> None:
+        if self.client is not None:
+            await self.client.disconnect()
+
     def close(self) -> None:
         try:
             if self.client is not None:
-                self.runner.run(self.client.disconnect())
+                self.runner.run(self._disconnect())
+        except Exception:
+            logger.warning("Could not close the Telegram client cleanly", exc_info=True)
         finally:
             self.runner.stop()
